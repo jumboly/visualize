@@ -190,6 +190,226 @@ const num = n => n.toLocaleString('ja-JP');
    （途中で連打や逆戻りをしても、表示が必ず正しい状態に落ち着くように）
    ===================================================================== */
 const agent = hist => ({ hist, recv: null, result: null, line: -1, sent: 0, stopped: null, answer: null });
+/* 衝撃の場面でターミナルに流すプログラム。流した文字列をそのまま実行して、最後のゲームを動かす */
+const BK = {
+  game: `// 画面に触らず計算だけにする。ブラウザなしでテストするため
+export const W = 800, H = 600;
+const COLS = 10, ROWS = 6, BW = 72, BH = 24;
+
+export function newGame() {
+  const blocks = [];
+  for (let row = 0; row < ROWS; row++)
+    for (let col = 0; col < COLS; col++)
+      blocks.push({ x: 13 + col * 78, y: 70 + row * 32, row });
+  return {
+    blocks, sparks: [], score: 0, state: 'play',
+    ball: { x: 400, y: 480, vx: 3.4, vy: -6, r: 9 },
+    bar: { x: 330, y: 556, w: 140, h: 14 },
+  };
+}
+
+export function moveBar(game, x) {
+  const { bar } = game;
+  bar.x = Math.max(0, Math.min(W - bar.w, x - bar.w / 2));
+}
+
+const touches = (ball, box, w, h) => {
+  const dx = ball.x - Math.max(box.x, Math.min(ball.x, box.x + w));
+  const dy = ball.y - Math.max(box.y, Math.min(ball.y, box.y + h));
+  return dx * dx + dy * dy < ball.r * ball.r;
+};
+
+export function step(game) {
+  if (game.state !== 'play') return;
+  const { ball, bar } = game;
+  ball.x += ball.vx;
+  ball.y += ball.vy;
+  if (ball.x < ball.r) ball.vx = Math.abs(ball.vx);
+  if (ball.x > W - ball.r) ball.vx = -Math.abs(ball.vx);
+  if (ball.y < ball.r) ball.vy = Math.abs(ball.vy);
+
+  // 当たった位置で角度を変える。狙って打てるようにするため
+  if (ball.vy > 0 && touches(ball, bar, bar.w, bar.h)) {
+    const offset = (ball.x - bar.x) / bar.w - 0.5;
+    ball.vx = offset * 11;
+    ball.vy = -Math.sqrt(64 - Math.min(30, ball.vx ** 2));
+  }
+
+  const hit = game.blocks.findIndex(b => touches(ball, b, BW, BH));
+  if (hit >= 0) {
+    const [b] = game.blocks.splice(hit, 1);
+    const side = ball.x < b.x || ball.x > b.x + BW;
+    if (side) ball.vx *= -1; else ball.vy *= -1;
+    game.score += (ROWS - b.row) * 10;
+    burst(game, b);
+    if (game.blocks.length === 0) game.state = 'clear';
+  }
+  if (ball.y > H + 40) game.state = 'over';
+  moveSparks(game);
+}
+
+function burst(game, b) {
+  for (let i = 0; i < 14; i++) {
+    const a = i / 14 * Math.PI * 2;
+    game.sparks.push({
+      x: b.x + BW / 2, y: b.y + BH / 2, row: b.row, life: 1,
+      vx: Math.cos(a) * 4, vy: Math.sin(a) * 4,
+    });
+  }
+}
+
+function moveSparks(game) {
+  for (const s of game.sparks) {
+    s.x += s.vx; s.y += s.vy; s.vy += 0.12; s.life -= 0.03;
+  }
+  game.sparks = game.sparks.filter(s => s.life > 0);
+}`,
+  draw: `import { W, H } from './game.js';
+
+const NEON = ['#ff3d81', '#ff8a3d', '#ffe14d', '#4dff9d', '#3dd6ff', '#a97bff'];
+
+function glow(ctx, color, size) {
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = size;
+}
+
+function line(ctx, x0, y0, x1, y1) {
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+}
+
+export function draw(ctx, game) {
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#0a0620';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#1d1547';
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= W; x += 40) line(ctx, x, 0, x, H);
+  for (let y = 0; y <= H; y += 40) line(ctx, 0, y, W, y);
+
+  for (const b of game.blocks) {
+    glow(ctx, NEON[b.row], 14);
+    ctx.fillRect(b.x, b.y, 72, 24);
+  }
+  for (const s of game.sparks) {
+    glow(ctx, NEON[s.row], 10);
+    const size = 8 * s.life;
+    ctx.fillRect(s.x - size / 2, s.y - size / 2, size, size);
+  }
+  const { ball, bar } = game;
+  glow(ctx, '#3dd6ff', 24);
+  ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+  glow(ctx, '#ffffff', 26);
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.font = '700 26px Menlo, Consolas, monospace';
+  ctx.fillText('SCORE ' + game.score, 16, 40);
+}`,
+  html: `<!doctype html>
+<meta charset="utf-8">
+<title>ブロック崩し</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: #05030f; }
+  canvas { border: 2px solid #3dd6ff; cursor: none; }
+</style>
+<canvas width="800" height="600"></canvas>
+<script type="module">
+  import { newGame, moveBar, step } from './game.js';
+  import { draw } from './draw.js';
+
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  let game = newGame();
+  canvas.onmousemove = e => moveBar(game, e.offsetX);
+  canvas.onclick = () => { if (game.state !== 'play') game = newGame(); };
+  (function loop() {
+    step(game);
+    draw(ctx, game);
+    requestAnimationFrame(loop);
+  })();
+<\/script>`,
+  test: `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { newGame, moveBar, step } from './game.js';
+
+test('ブロックに当たると、消えて得点が入る', () => {
+  const game = newGame();
+  Object.assign(game.ball, { x: 49, y: 270, vx: 0, vy: -6 });
+  for (let i = 0; i < 5; i++) step(game);
+  assert.equal(game.blocks.length, 59);
+  assert.equal(game.score, 10);
+});
+
+test('棒は、画面の外に出ない', () => {
+  const game = newGame();
+  moveBar(game, -500);
+  assert.equal(game.bar.x, 0);
+  moveBar(game, 5000);
+  assert.equal(game.bar.x, 660);
+});
+
+test('最後の1個を消したら、その場でクリア', () => {
+  const game = newGame();
+  game.blocks = [{ x: 400, y: 100, row: 0 }];
+  Object.assign(game.ball, { x: 436, y: 138, vx: 0, vy: -6 });
+  step(game);
+  assert.equal(game.blocks.length, 0);
+  assert.equal(game.state, 'clear');
+});
+
+test('玉を落としたら、終わり', () => {
+  const game = newGame();
+  Object.assign(game.ball, { x: 20, y: 590, vx: 0, vy: 6 });
+  for (let i = 0; i < 20; i++) step(game);
+  assert.equal(game.state, 'over');
+});`,
+};
+const BK_CLEAR = "  if (game.blocks.length === 0) game.state = 'clear';", BK_BURST = '    burst(game, b);';
+// 最初に書いた版。クリアの判定がブロックを消す前にあり、3つめのテストが本当に落ちる
+const BK_FIRST = BK.game.replace('\n  ' + BK_CLEAR, '').replace("BW, BH));\n", "BW, BH));\n" + BK_CLEAR + '\n');
+const blocks = new Function([BK.game, BK.draw].join('\n').replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn { newGame, moveBar, step, draw };')();
+const TERM = (() => {
+  const L = [], F = '#e6e6e6', D = '#8b8f98', OR = '#e08a63', GR = '#7ee08a', RD = '#ff8078', PROMPT = 'ブラウザで遊べるブロック崩しを作って';
+  let t = 1700;
+  const put = (dt, ...s) => { L.push({ t, s }); t += dt; }, gap = () => put(0, ['', F]);
+  const say = x => { gap(); put(420, ['⏺ ', F], [x, F]); };
+  const call = (n, a, wait = 260) => { gap(); put(wait, ['⏺ ', GR], [n, F, 700], [a ? `(${a})` : '', F]); };
+  const out = (rows, col = D, dt = 45) => rows.forEach((r, i) => put(dt, [i ? '     ' : '  ⎿  ', D], ...(Array.isArray(r) ? r : [[r, col]])));
+  const WORD = /(\/\/.*)|('[^']*'|"[^"]*")|\b(import|export|from|const|let|function|return|for|if|else|of|new|while)\b|(#[0-9a-f]{6}\b|\b\d[\d.]*\b)/g;
+  const paint = x => { const r = []; let at = 0; for (const m of x.matchAll(WORD)) { if (m.index > at) r.push([x.slice(at, m.index), F]); r.push([m[0], m[1] ? D : m[2] ? '#a5d6a0' : m[3] ? '#ff9ac1' : '#8fd0ff']); at = m.index + m[0].length; } r.push([x.slice(at), F]); return r; };
+  const write = (name, code) => { const rows = code.split('\n'); call('Write', name, 200); out([`${name} に ${rows.length} 行を書きました`]); rows.forEach((r, i) => put(31, [String(i + 1).padStart(8) + '  ', '#5d626c'], ...paint(r))); t += 160; };
+  const todo = n => { call('Update Todos', '', 120); out(['玉・棒・ブロックの計算を書く', '画面を描く', 'テストを書いて、動かす', 'ブラウザで開く'].map((x, i) => [[i < n ? '☒ ' : '☐ ', i < n ? GR : F], [x, i < n ? D : F]])); };
+  put(500, ['> ', D], [PROMPT, '#ffe14d', 700]);
+  say('まず、いまのフォルダーと、使えるものを確かめます。');
+  call('Bash', 'ls'); out(['README.md', 'package.json']);
+  call('Read', 'README.md'); out(['3 行を読みました']);
+  call('Bash', 'cat package.json'); out(['{ "name": "blocks", "type": "module" }']);
+  call('Bash', 'git log --oneline'); out(['fcecea8 最初のコミット']);
+  call('Bash', 'node --version'); out(['v26.15.0']);
+  say('ライブラリなしで作れます。作り始める前に、1つだけ聞かせてください。');
+  t += 300; const ask = t, T1 = t + 500; t = T1 + 1500; const picked = t;
+  gap(); put(350, ['⏺ ', F], ['質問への答え', F, 700]); out([[['見た目は、どうしますか？ → ', D], ['ネオン', '#ffe14d', 700]]]);
+  todo(0); write('game.js', BK_FIRST); write('draw.js', BK.draw); write('index.html', BK.html); write('game.test.js', BK.test); todo(2);
+  const ok = x => [['✔ ', GR], [x, F]], ng = x => [['✖ ', RD], [x, RD]], T = [...BK.test.matchAll(/^test\('(.*?)'/gm)].map(m => m[1]);
+  call('Bash', 'node --test', 700); out([ok(T[0]), ok(T[1]), ng(T[2]), ok(T[3]), 'pass 3', [['fail 1', RD]], [["'play' !== 'clear'", RD]]], D, 70); t += 500;
+  say('クリアの判定が、ブロックを消す前にありました。消した後に移します。');
+  const a = BK_FIRST.split('\n').indexOf(BK_CLEAR) + 1, b = BK.game.split('\n').indexOf('  ' + BK_CLEAR) + 1;
+  const diff = (n, sign, x) => put(110, [String(n).padStart(8) + ' ', '#5d626c'], [`${sign} ${x}`.padEnd(70), sign === '+' ? '#c9ffd0' : sign === '-' ? '#ffd0cc' : F, 600, sign === '+' ? '#17492a' : sign === '-' ? '#5a1f22' : null]);
+  call('Update', 'game.js'); out(['1 行を足し、1 行を消しました']); diff(a, '-', BK_CLEAR); diff(b - 1, ' ', BK_BURST); diff(b, '+', '  ' + BK_CLEAR); t += 400;
+  call('Bash', 'node --test', 700); out([...T.map(ok), 'pass 4', 'fail 0'], D, 70); t += 200;
+  todo(3); call('Bash', 'python3 -m http.server 8000 &'); out(['（出力なし）']); call('Bash', 'open http://localhost:8000', 400); out(['（出力なし）']);
+  const open = t; t += 500; todo(4);
+  gap(); put(300, ['⏺ ', F], ['できました。ブラウザで開いています。', F, 700]); put(60, ['  マウスで棒を動かして遊べます。', F]); put(60, ['  テストは4つとも通っています。', F]);
+  const done = t;
+  return { L, PROMPT, OR, D, F, ask, T1, picked, open, done, end: t + 2600 };
+})();
+
 const STEPS = [];
 let S, WS, ops, chap = 0;
 const clone = s => ({ ...s, p: { ...s.p }, c: s.c && { ...s.c } });
@@ -233,6 +453,8 @@ step('とはいえ', '', view('plain', { kind: 'but' }, 1900, true));
 // ---- 1. ノウハウ
 chap = 1;
 step('使い始めたのは、2025年8月', 'Claude Code などのエージェントが出て間もないころ。触ってみて、本当に衝撃を受けた', view('shock', null, 1800));
+step('プロンプトを入れたら、ツールをバンバン実行して、選択肢まで聞いてくる', '', view('term', { from: 0, to: TERM.T1 }, TERM.T1, true));
+step('選んだら、すごい勢いでプログラムが出来上がる', '', view('term', { from: TERM.T1, to: TERM.end }, TERM.end - TERM.T1, true));
 step('毎日のように、ノウハウがどこかしこで発表されていた', '1ヶ月単位で「このやり方は古い、今度はこうだ」。当時のモデルの性能だと、ある程度は必要だったと思う', view('flood', { off: false }, 4200));
 step('2026年の初めごろ、もうええかーってなった', 'あれは古い、これが新しいで、何かよくわからん。追いかけるのをやめ始めた', view('flood', { off: true }, 1900));
 step('ちょうどそのころ、適当に言っても動くようになった', 'Opus 4.6 あたりから。ノウハウと言われていたことを、モデルが勝手にやり始めた', view('auto', null, 2800));
@@ -590,6 +812,38 @@ function drawShock(st, m) {
   const a = clamp(q * 3 - .9); g.save(); g.beginPath(); g.rect(0, 76, 1920, 820); g.clip(); if (q < 1) ripple(1000, 600, clamp(q * 1.3 - .3), YEL); g.restore();
   if (a > 0) txt('衝撃', 1000, 735, 330 * (1.25 - .25 * out3(a)), YEL, { al: 'center', w: 800, a });
 }
+/* 出来上がったゲーム。棒は玉を追いかける自動操作で、角度が単調にならないよう少しずらす */
+let demo = null, demoAt = 0;
+function demoStep() { if (demo.state !== 'play') demo = blocks.newGame(); demo.n = (demo.n || 0) + 1; blocks.moveBar(demo, demo.ball.x + Math.sin(demo.n * .011) * 52); blocks.step(demo); }
+function drawTerm(st, m) {
+  const { L, PROMPT, OR, D, F, ask, T1, picked, open, done } = TERM, S = 27, H = 37, X = 40, now = mix(st.data.from, st.data.to, m.q ?? 1);
+  g.fillStyle = '#101114'; g.fillRect(0, 0, 1920, 1080); g.fillStyle = '#26282e'; g.fillRect(0, 0, 1920, 52);
+  ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(34 + i * 32, 26, 9, 0, 7); g.fill(); });
+  txt('blocks — claude', 960, 35, 23, '#b9bcc4', { al: 'center', f: MONO }); txt('再現・早回し', 1888, 35, 21, D, { al: 'right' });
+  const asking = now >= ask && now < picked, busyNow = now >= 1700 && now < done && !asking, bottom = asking ? 640 : busyNow ? 900 : 950;
+  let n = 0; while (n < L.length && L[n].t <= now) n++;
+  const rows = Math.floor((bottom - 70) / H), from = Math.max(0, n - rows);
+  for (let i = from; i < n; i++) { let x = X; const y = 70 + (i - from + .75) * H; for (const [s, c, w = 500, bg] of L[i].s) { g.font = `${w} ${S}px ${MONO}`; const sw = g.measureText(s).width; if (bg) { g.fillStyle = bg; g.fillRect(x, y - 28, 1500, H); } g.fillStyle = c; g.fillText(s, x, y); x += s.includes('⎿') ? g.measureText('     ').width : sw; } }
+  if (asking) {
+    const at = now > T1 + 600 ? 1 : 0, hit = now > T1 + 1200;
+    rr(28, 660, 1864, 390, 12, '#16181d', OR, 3); txt('見た目は、どうしますか？', 70, 728, 36, '#fff', { w: 700 });
+    [['シンプル', '白い背景に、単色のブロック'], ['ネオン', '暗い背景に、光るブロックと火花'], ['レトロ', '昔のゲーム機のような、粗いドット']].forEach(([a, b], i) => { const y = 802 + i * 66, on = i === at; if (on) { g.fillStyle = hit ? '#6b4a1a' : '#2b2f38'; g.fillRect(52, y - 44, 1816, 62); } txt(`${on ? '❯' : ' '} ${i + 1}. ${a}`, 70, y, 34, on ? '#ffe14d' : F, { w: 700, f: MONO }); txt(b, 480, y, 28, D, { w: 500 }); });
+    txt('↑↓ で選ぶ ・ Enter で決定 ・ Esc でやめる', 70, 1020, 24, D, { w: 500 });
+  } else {
+    if (busyNow) { const k = Math.floor(now / 130); txt('·✢✳✶✻✽✻✶✳✢'[k % 10], X, 948, 32, OR, { f: MONO }); txt('考え中…（esc で中断）', X + 40, 946, 26, OR, { w: 600 }); }
+    rr(28, 972, 1864, 78, 12, null, '#5d626c', 2); txt('>', 54, 1022, 32, D, { f: MONO });
+    const typed = now < 1700 ? PROMPT.slice(0, Math.floor(clamp((now - 250) / 1150) * PROMPT.length)) : ''; txt(typed, 90, 1022, 34, '#ffe14d', { w: 700 }); g.fillStyle = F; g.font = `700 34px ${SANS}`; g.fillRect(92 + g.measureText(typed).width, 992, 15, 38);
+  }
+  if (now < open) { demo = null; return; }
+  const e = out3(clamp((now - open) / 420)), t = performance.now();
+  // 途中を飛ばして開いたときも、始まったばかりの画面にならないよう少し進めておく
+  if (!demo) { demo = blocks.newGame(); demoAt = t; if (m.q === undefined || calm.matches) for (let i = 0; i < 700; i++) demoStep(); }
+  for (let k = 0; !calm.matches && k < 6 && t - demoAt >= 16; k++) { demoStep(); demoAt += 1000 / 60; } if (t - demoAt > 100) demoAt = t;
+  g.save(); g.translate(1390, 500); g.scale(.7 + .3 * e, .7 + .3 * e); g.globalAlpha = e; g.shadowColor = '#000'; g.shadowBlur = 50; rr(-500, -400, 1000, 798, 14, '#33363e'); g.shadowBlur = 0;
+  ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(-472 + i * 28, -376, 8, 0, 7); g.fill(); });
+  txt('ブロック崩し — localhost:8000', 0, -368, 22, '#d5d8df', { al: 'center', a: e }); g.globalAlpha = e;
+  g.translate(-500, -352); g.scale(1.25, 1.25); g.beginPath(); g.rect(0, 0, 800, 600); g.clip(); blocks.draw(g, demo); g.restore();
+}
 const KH = ['このプロンプトの型を使え', '役割を与えろ', 'CLAUDE.mdはこう書け', 'このスキルを入れろ', '計画を先に書かせろ', 'テストを先に書かせろ', 'このMCPを入れろ', '会話はこまめに切れ', '手順を細かく指示しろ', 'CLAUDE.mdは短くしろ', 'このスキルに乗り換えろ', '今度はこのやり方だ'];
 const KHTILT = i => ((i * 7) % 5 - 2) * .012;
 function drawFlood(st, m) {
@@ -849,7 +1103,7 @@ function drawNets(st, m) {
 }
 function draw(st, m = {}) {
   g.setTransform(K, 0, 0, K, 0, 0); g.globalAlpha = 1; g.textBaseline = 'alphabetic';
-  ({ loop: drawLoop, tool: drawTool, plain: drawPlain, shock: drawShock, flood: drawFlood, auto: drawAuto, absorb: drawAbsorb, burden: drawBurden, base: drawBase, fear: drawFear, mystery: drawMystery, border: drawBorder, bash: drawBash, anything: drawAnything, heredoc: drawHeredoc, throwaway: drawThrowaway, score: drawScore, mix: drawMix, mine: drawMine, report: drawReport, nets: drawNets })[st.view](st, m);
+  ({ loop: drawLoop, tool: drawTool, plain: drawPlain, shock: drawShock, term: drawTerm, flood: drawFlood, auto: drawAuto, absorb: drawAbsorb, burden: drawBurden, base: drawBase, fear: drawFear, mystery: drawMystery, border: drawBorder, bash: drawBash, anything: drawAnything, heredoc: drawHeredoc, throwaway: drawThrowaway, score: drawScore, mix: drawMix, mine: drawMine, report: drawReport, nets: drawNets })[st.view](st, m);
   m.over && m.over();
   if (m.veil) { g.globalAlpha = m.veil; g.fillStyle = '#06191e'; g.fillRect(0, st.bare ? 0 : 76, 1920, st.bare ? 1080 : 820); g.globalAlpha = 1; }
 }
@@ -1006,7 +1260,7 @@ let last = performance.now();
   const dt = Math.min(50, now - last) / 1000; last = now;
   const target = shown?.view === 'loop' && shown.running && !calm.matches ? .55 : 0;
   laneSpeed += (target - laneSpeed) * Math.min(1, dt * 2.2); if (laneSpeed < .004) laneSpeed = 0; phase += laneSpeed * dt;
-  if (frame) frame(now); else if (!busy && shown && laneSpeed > 0) draw(shown);
+  if (frame) frame(now); else if (!busy && shown && (laneSpeed > 0 || shown.view === 'term' && shown.data.to === TERM.end && !calm.matches)) draw(shown);
   requestAnimationFrame(loop);
 })(last);
 const fromHash = () => (parseInt(location.hash.slice(1), 10) || 1) - 1;

@@ -10,6 +10,9 @@
 | [value-reference/](value-reference/) | 値渡しなのに値が変わる？（値型・参照型と値渡し・参照渡しを可視化してみた） |
 | [dijkstra/](dijkstra/) | ダイクストラ法を可視化して腹に落とす（6章構成のインタラクティブ教材。TypeScript + Vite。ビルド済みの `dist/index.html` を直接開ける） |
 | [value-reference-v2/](value-reference-v2/) | 値渡しなのに値が変わる？ v2（同じテーマの別実装。表示中の C# を実行して結果を検証する `verify/` 付き） |
+| [agent-loop/](agent-loop/) | AIエージェントの中を流れるテキスト（エージェントプログラムとモデルのやり取りを、基本形・スキル・MCP・サブエージェントの4段で可視化） |
+| [agent-trust/](agent-trust/) | どこを信用して、どこを信用しないか（AIエージェントの中の、確率的な所と決定論的な所の境界の話。`agent-loop/` の仕組みをもとにした短い発表用） |
+| [agent-stance/](agent-stance/) | AIエージェントの使い方（ノウハウを追いかけず、土台を固めるという向き合い方の話。`agent-trust/` の内容を含む15分枠の発表用） |
 
 ## 追加するとき
 
